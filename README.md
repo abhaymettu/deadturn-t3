@@ -41,13 +41,14 @@ Then `deadturn scan` from a timer, or `deadturn watch --every 15`.
 |---|---|---|
 | `queued`, `preparing`, `starting` | `run_queued` | accepted, not started; deadturn's stuck timer covers a start that never comes |
 | `running`, `waiting` | `turn_started` | the turn is in flight (`waiting` is a live turn paused on input) |
+| `running`, with a turn item updated since the last poll | `progress`, source `output` | the turn is moving, so deadturn's `hung` check stays quiet |
 | `completed` | `turn_ended`, marker from the final assistant message | deadturn's `[markers]` rules apply |
 | `failed` | `run_failed`, `error` = the whole message of the last error item; `oom` when the error code is `oom_kill` | deadturn classifies the full text |
 | `failed`, error says background agents or commands are still running | `turn_refused`, `ref` = run id, `reason` = `busy` | a refusal, not a death: resent once the work ends |
 | `interrupted`, `cancelled` or `rolled_back` after it started | `turn_ended`, marker `wait` | a human stopped it; never retried, never nagged |
 | `cancelled` before it started | `turn_ended`, marker `wait`, if it was seen queued; else nothing | the message was withdrawn; ending it releases deadturn's stuck check (C30c) |
 
-A terminal run that has a `startedAt` also gets a `turn_started` at that time, so deadturn can judge the run healthy by its length. The first poll of a thread reports its newest run only. Later polls follow every run from the oldest unfinished one, so a run that finishes behind a queued one is not missed.
+A terminal run that has a `startedAt` also gets a `turn_started` at that time, so deadturn can judge the run healthy by its length. The first poll of a thread reports its newest run and any older run that has not finished, so a run queued behind a live one is seen as queued, not stuck. Later polls follow every run from the oldest unfinished one, so a run that finishes behind a queued one is not missed.
 
 ## Delivering actions
 

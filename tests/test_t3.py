@@ -259,3 +259,22 @@ def test_e2e_scan_loads_plugin_and_retries_a_failed_run(tmp_path):
     assert [(x["type"], x["session"], x["run"], x["cls"]) for x in acts] == [("retry", TID, "run-1", "connection")]
     lines = sent.read_text().splitlines()
     assert lines[0] == f"thread send {TID} -" and "connection" in lines[1]
+
+
+def test_C54_first_poll_reports_an_unfinished_older_run_before_a_newer_queued_one(fx):
+    fx.run("run-1", TID, 1, "running", requested=T0, started=T0 + 1)
+    fx.run("run-2", TID, 2, "queued", requested=T0 + 30)
+    evs, _ = poll(adapter(fx))
+    assert [(e["kind"], e["run"]) for e in evs] == [("turn_started", "run-1"), ("run_queued", "run-2")]
+
+
+def test_C54_turn_item_activity_on_a_running_run_is_progress(fx):
+    fx.run("run-1", TID, 1, "running", requested=T0, started=T0 + 1)
+    fx.assistant("run-1", TID, "working", t=T0 + 5)
+    evs, cur = poll(adapter(fx, now=T0 + 10))
+    assert kinds(evs) == ["turn_started", "progress"] and evs[1]["source"] == "output"
+    evs, cur = poll(adapter(fx, now=T0 + 20), cur)
+    assert evs == []  # nothing new
+    fx.assistant("run-1", TID, "more", t=T0 + 40)
+    evs, _ = poll(adapter(fx, now=T0 + 50), cur)
+    assert kinds(evs) == ["progress"] and evs[0]["t"] == pytest.approx(T0 + 40)

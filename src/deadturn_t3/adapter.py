@@ -181,7 +181,11 @@ class T3Adapter:
             open_ = [r["o"] for r in prev.values() if not r["fin"]]
             floor = min(open_ + [max(r["o"] for r in prev.values()) + 1, top])
         else:
-            floor = top  # first sight of a thread: its newest run only
+            # first sight of a thread: its newest run, and any older run still unfinished (a queued run is
+            # usually queued behind a running one)
+            act = c.execute(f"SELECT min(ordinal) FROM {T_RUNS} WHERE thread_id = ? AND status IN "
+                            f"({','.join('?' * len(ACTIVE))})", (tid, *ACTIVE)).fetchone()[0]
+            floor = min(top, act) if act is not None else top
         evs: list[dict[str, Any]] = []
         out: dict[str, Any] = {}
         for r in c.execute(f"SELECT run_id, ordinal, status, requested_at, completed_at, payload_json FROM {T_RUNS} "
@@ -189,9 +193,13 @@ class T3Adapter:
             rid = r["run_id"]
             done = list(prev.get(rid, {}).get("done", []))
             phase = PHASE.get(r["status"])
+            last = prev.get(rid, {}).get("p")
             if phase is not None:
                 evs += self._run_events(c, tid, r, phase, done)
-            out[rid] = {"o": r["ordinal"], "done": done, "fin": phase in TERMINAL}
+            if phase == "running":
+                last, ev = self._progress(c, tid, rid, last)
+                evs += ev
+            out[rid] = {"o": r["ordinal"], "done": done, "fin": phase in TERMINAL, "p": last}
         # keep the newest run and every run that has not finished; older finished runs are settled
         keep_from = min([v["o"] for v in out.values() if not v["fin"]] + [top])
         return {k: v for k, v in out.items() if v["o"] >= keep_from}, evs
@@ -243,6 +251,13 @@ class T3Adapter:
                 fields["oom"] = True
             emit("failed", t_end, "run_failed", **fields)
         return evs
+
+    def _progress(self, c: sqlite3.Connection, tid: str, rid: str, last: Any) -> tuple[Any, list]:
+        """Turn-item activity on a running run since the last poll: one `progress` `output` (DESIGN 7.3)."""
+        at = c.execute(f"SELECT max(updated_at) FROM {T_ITEMS} WHERE run_id = ?", (rid,)).fetchone()[0]
+        if not isinstance(at, str) or at == last or ts(at) is None:
+            return last, []
+        return at, [self._ev(tid, f"t3|{rid}|progress|{at}", ts(at), "progress", source="output")]
 
     def _marker_args(self) -> tuple[Any, bool]:
         return (self.markers if self.markers is not None else DEFAULT_RULES), self.require_marker
