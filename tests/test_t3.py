@@ -143,11 +143,19 @@ def test_C54_queued_run_behind_a_live_turn_does_not_hide_its_end(fx):
     assert sorted(cur["threads"][TID]["runs"]) == ["run-2"]
 
 
-def test_C54_stopped_runs_end_waiting_and_withdrawn_runs_emit_nothing(fx):
+def test_C54_stopped_runs_end_waiting_and_withdrawn_runs_release_the_queue(fx):
     fx.run("run-1", TID, 1, "interrupted", started=T0 + 1, completed=T0 + 50)
     evs, cur = poll(adapter(fx))
     assert kinds(evs) == ["turn_started", "turn_ended"] and evs[1]["marker"] == "wait"
+    # seen queued, then withdrawn before it started: a turn_ended wait for that run clears the core's queue (C30c)
+    fx.run("run-2", TID, 2, "queued", requested=T0 + 60)
+    evs, cur = poll(adapter(fx), cur)
+    assert [(e["kind"], e["run"]) for e in evs] == [("run_queued", "run-2")]
     fx.run("run-2", TID, 2, "cancelled", requested=T0 + 60, completed=T0 + 61)
+    evs, cur = poll(adapter(fx), cur)
+    assert [(e["kind"], e["run"], e["marker"]) for e in evs] == [("turn_ended", "run-2", "wait")]
+    # withdrawn before it was ever seen: nothing queued, nothing to release
+    fx.run("run-3", TID, 3, "cancelled", requested=T0 + 70, completed=T0 + 71)
     evs, _ = poll(adapter(fx), cur)
     assert evs == []
 

@@ -45,7 +45,7 @@ Then `deadturn scan` from a timer, or `deadturn watch --every 15`.
 | `failed` | `run_failed`, `error` = the whole message of the last error item; `oom` when the error code is `oom_kill` | deadturn classifies the full text |
 | `failed`, error says background agents or commands are still running | `turn_refused`, `ref` = run id, `reason` = `busy` | a refusal, not a death: resent once the work ends |
 | `interrupted`, `cancelled` or `rolled_back` after it started | `turn_ended`, marker `wait` | a human stopped it; never retried, never nagged |
-| `cancelled` before it started | nothing | the message was withdrawn; no turn happened |
+| `cancelled` before it started | `turn_ended`, marker `wait`, if it was seen queued; else nothing | the message was withdrawn; ending it releases deadturn's stuck check (C30c) |
 
 A terminal run that has a `startedAt` also gets a `turn_started` at that time, so deadturn can judge the run healthy by its length. The first poll of a thread reports its newest run only. Later polls follow every run from the oldest unfinished one, so a run that finishes behind a queued one is not missed.
 
@@ -64,7 +64,6 @@ Its exit status is `t3`'s, which deadturn records as the action result. Any othe
 ## Limits
 
 - Schema guard: a missing table or column logs one line on stderr and emits nothing. The poll still returns normally, so the rest of `deadturn scan` runs and exits 0.
-- A queued run cancelled before it started leaves deadturn's stuck timer armed: the schema-v1 protocol has no event that withdraws a queued message.
 - A thread that is closed stays closed in deadturn. Unsettling it in T3 does not reopen the session.
 - `work_ended` times are the poll time: a finished task leaves no row to time it.
 - Status values outside the table above are ignored until the run reaches a known one.

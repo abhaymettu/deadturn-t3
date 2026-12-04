@@ -220,7 +220,11 @@ class T3Adapter:
                     emit("ended", t_end, "turn_ended", run=rid, marker="wait")
                 return evs
         if phase == "stopped" and t_start is None:
-            return evs  # withdrawn before it started: no turn happened
+            # withdrawn before it started: no turn happened. If it was reported queued, end it waiting so the
+            # core's stuck timer is released (deadturn C30c); otherwise there is nothing to release.
+            if "queued" in done:
+                emit("ended", t_end, "turn_ended", run=rid, marker="wait")
+            return evs
         if t_start is not None or phase == "running":
             emit("started", t_start or t_req, "turn_started", run=rid)
         if phase == "completed":
