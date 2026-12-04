@@ -33,7 +33,7 @@ db = "~/.t3/userdata/statev2.sqlite"   # the default
 command = ["deadturn-t3-exec", "--notify-thread", "<thread id>"]
 ```
 
-Then `deadturn scan` from a timer, or `deadturn watch --every 15`.
+Run `deadturn scan` from a systemd timer or cron, or keep `deadturn watch --every 15` running.
 
 ## Run status mapping
 
