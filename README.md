@@ -67,6 +67,7 @@ Its exit status is `t3`'s, which deadturn records as the action result. Any othe
 - Schema guard: a missing table or column logs one line on stderr and emits nothing. The poll still returns normally, so the rest of `deadturn scan` runs and exits 0.
 - A thread that is closed stays closed in deadturn. Unsettling it in T3 does not reopen the session.
 - `work_ended` times are the poll time: a finished task leaves no row to time it.
+- A refusal seen on the first poll, for a run never seen queued or running, has no turn end to release it: the ref waits for a `work_ended` or a later turn end, or goes to a human when its refusal TTL runs out.
 - Status values outside the table above are ignored until the run reaches a known one.
 - The table layout is T3's internal projection. It can change with a T3 release; the schema guard turns that into silence plus a log line, never wrong events.
 

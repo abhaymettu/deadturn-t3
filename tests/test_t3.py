@@ -338,3 +338,11 @@ def test_C54_work_events_of_one_poll_go_before_its_run_events(fx):
     assert kinds(evs) == ["work_started", "turn_ended"]
     _, acts = fold(out + evs)
     assert [a["type"] for a in acts] == []
+
+
+def test_C54_a_cut_character_in_the_error_text_keeps_the_death(fx):
+    fx.run("run-1", TID, 1, "failed", requested=T0, started=T0 + 1, completed=T0 + 30)
+    fx.error("run-1", TID, "API Error: 529 overloaded \ud83d", T0 + 30)
+    evs, _ = poll(adapter(fx))
+    dead = [e for e in evs if e["kind"] == "run_failed"]
+    assert len(dead) == 1 and dead[0]["error"] == "API Error: 529 overloaded �"

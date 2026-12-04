@@ -15,7 +15,7 @@ import sys
 import time
 from typing import Any
 
-from deadturn.core import invalid
+from deadturn.core import invalid, scrub
 from deadturn.markers import DEFAULT_RULES, apply_markers
 
 DEFAULT_DB = "~/.t3/userdata/statev2.sqlite"
@@ -132,7 +132,14 @@ class T3Adapter:
                 print(f"deadturn-t3: schema mismatch, missing {', '.join(miss)}; no events", file=sys.stderr)
                 return [], cursor
             evs, out = self._poll(c, cur)
-            return [e for e in evs if invalid(e) is None], out
+            good = []
+            for e in map(scrub, evs):  # a cut emoji in an error text becomes U+FFFD; the death is kept (C5a)
+                why = invalid(e)
+                if why is None:
+                    good.append(e)
+                else:
+                    print(f"deadturn-t3: dropped {e.get('eid')}: {why}", file=sys.stderr)
+            return good, out
         finally:
             c.close()
 
