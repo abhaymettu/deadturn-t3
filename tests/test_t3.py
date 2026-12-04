@@ -106,7 +106,7 @@ def test_C54_eids_derive_from_source_keys(fx):
     fx.run("run-1", TID, 1, "completed", started=T0 + 1, completed=T0 + 200)
     fx.assistant("run-1", TID, "All done.\nStop: done")
     first, _ = poll(adapter(fx))
-    second, _ = poll(adapter(fx, now=T0 + 9999))  # fresh cursor, later clock: same events
+    second, _ = poll(adapter(fx, now=T0 + 700))  # fresh cursor, later clock: same events
     assert first == second
 
 
@@ -241,7 +241,7 @@ def test_C55_scan_with_the_plugin_against_a_broken_db_exits_0(tmp_path):
 # -- end to end ----------------------------------------------------------------------------------------------
 
 def test_e2e_scan_loads_plugin_and_retries_a_failed_run(tmp_path):
-    t = time.time() - 3600  # an hour ago: any backoff has come due by the scan's own clock
+    t = time.time() - 300  # five minutes ago: recent enough to report, and any backoff has come due
     f = Fixture(str(tmp_path / "state.sqlite"))
     f.thread(TID, t=t)
     f.run("run-1", TID, 1, "failed", requested=t, started=t + 1, completed=t + 30)
@@ -278,3 +278,63 @@ def test_C54_turn_item_activity_on_a_running_run_is_progress(fx):
     fx.assistant("run-1", TID, "more", t=T0 + 40)
     evs, _ = poll(adapter(fx, now=T0 + 50), cur)
     assert kinds(evs) == ["progress"] and evs[0]["t"] == pytest.approx(T0 + 40)
+
+
+def test_C54_first_poll_reports_no_run_that_finished_long_before(fx):
+    # attaching to a database with deaths from days ago sends nothing into those threads
+    fx.thread("old")
+    fx.run("run-old", "old", 1, "failed", requested=T0 - 3 * 86400, started=T0 - 3 * 86400 + 5,
+           completed=T0 - 3 * 86400 + 60)
+    fx.error("run-old", "old", "API Error: 529 overloaded", T0 - 3 * 86400 + 60)
+    fx.run("run-done", TID, 1, "completed", requested=T0 - 86400, started=T0 - 86400 + 1, completed=T0 - 86000)
+    fx.assistant("run-done", TID, "no marker here", T0 - 86000)
+    a = adapter(fx, now=T0 + 60, require_marker=True)
+    evs, cur = poll(a)
+    assert evs == []
+    # a death within the last 600 s is still news on first sight
+    fx.thread("fresh")
+    fx.run("run-new", "fresh", 1, "failed", requested=T0, started=T0 + 1, completed=T0 + 30)
+    fx.error("run-new", "fresh", "API Error: 529 overloaded", T0 + 30)
+    evs, cur = poll(a, cur)
+    assert [(e["kind"], e["session"]) for e in evs] == [("turn_started", "fresh"), ("run_failed", "fresh")]
+    # and a new run in an old thread is reported as usual
+    fx.run("run-old2", "old", 2, "failed", requested=T0 + 40, started=T0 + 41, completed=T0 + 50)
+    fx.error("run-old2", "old", "API Error: 529 overloaded", T0 + 50)
+    evs, _ = poll(a, cur)
+    assert [(e["kind"], e["run"]) for e in evs] == [("turn_started", "run-old2"), ("run_failed", "run-old2")]
+
+
+def test_C54_a_queued_run_then_refused_is_a_refusal_not_a_death(fx):
+    from deadturn.core import fold
+    fx.run("run-a", TID, 1, "completed", requested=T0, started=T0 + 1, completed=T0 + 10)
+    fx.assistant("run-a", TID, "Stop: done", T0 + 10)
+    evs, cur = poll(adapter(fx, now=T0 + 20))
+    out = list(evs)
+    fx.run("run-b", TID, 2, "queued", requested=T0 + 30)
+    evs, cur = poll(adapter(fx, now=T0 + 35), cur)
+    out += evs
+    fx.run("run-b", TID, 2, "failed", requested=T0 + 30, completed=T0 + 40)
+    fx.error("run-b", TID, BUSY, T0 + 40)
+    evs, cur = poll(adapter(fx, now=T0 + 45), cur)
+    out += evs
+    assert [(e["kind"], e.get("run") or e.get("ref")) for e in evs] == [("turn_refused", "run-b"), ("turn_ended", "run-b")]
+    _, acts = fold(out + [{"v": 1, "eid": f"k{i}", "t": T0 + 50 + 15 * i, "kind": "tick"} for i in range(80)])
+    # no stuck death and no retry: the ref is resent, and with no new turn after it the human hears of it
+    assert [(a["type"], a["kind"]) for a in acts] == [("resend", "resend"), ("notify", "no_restart")]
+    assert acts[0]["ref"] == "run-b"
+
+
+def test_C54_work_events_of_one_poll_go_before_its_run_events(fx):
+    # the turn ends and its background task shows up in the same poll: the task was first, so no resend yet
+    from deadturn.core import fold
+    fx.run("run-a", TID, 1, "running", requested=T0, started=T0 + 1)
+    evs, cur = poll(adapter(fx, now=T0 + 5))
+    out = list(evs) + [{"v": 1, "eid": "ref1", "t": T0 + 6, "kind": "turn_refused", "session": TID, "ref": "m1",
+                        "reason": "busy"}]
+    fx.run("run-a", TID, 1, "completed", requested=T0, started=T0 + 1, completed=T0 + 20)
+    fx.assistant("run-a", TID, "Stop: done", T0 + 20)
+    fx.pending_tasks(TID, [{"taskId": "bg1", "command": "npm test"}], T0 + 15)
+    evs, cur = poll(adapter(fx, now=T0 + 30), cur)
+    assert kinds(evs) == ["work_started", "turn_ended"]
+    _, acts = fold(out + evs)
+    assert [a["type"] for a in acts] == []

@@ -20,6 +20,8 @@ from deadturn.markers import DEFAULT_RULES, apply_markers
 
 DEFAULT_DB = "~/.t3/userdata/statev2.sqlite"
 SUBAGENT_MAX_AGE_S = 3 * 3600.0
+RECENT_S = 600.0  # first sight of a thread: a run that finished longer ago than this is history, not news
+STEPS = ("queued", "started", "refused", "ended", "failed")
 
 T_THREADS = "orchestration_v2_projection_threads"
 T_RUNS = "orchestration_v2_projection_runs"
@@ -163,7 +165,7 @@ class T3Adapter:
             st = {"runs": {}, "work": {}} if prev is None or prev.get("closed") else prev
             runs, e1 = self._runs(c, tid, st.get("runs", {}))
             work, e2 = self._work(c, tid, kids.get(tid, []), st.get("work", {}), now)
-            evs += e1 + e2
+            evs += e2 + e1  # work first: a turn end must see the task it left running (and the work that ended)
             out[tid] = {"runs": runs, "work": work}
         return evs, {"threads": out}
 
@@ -194,7 +196,10 @@ class T3Adapter:
             done = list(prev.get(rid, {}).get("done", []))
             phase = PHASE.get(r["status"])
             last = prev.get(rid, {}).get("p")
-            if phase is not None:
+            end = ts(r["completed_at"])
+            if not prev and phase in TERMINAL and (end is None or float(self.clock()) - end > RECENT_S):
+                done = list(STEPS)  # first sight, finished long ago: nothing to diff, so nothing to report
+            elif phase is not None:
                 evs += self._run_events(c, tid, r, phase, done)
             if phase == "running":
                 last, ev = self._progress(c, tid, rid, last)
@@ -224,7 +229,9 @@ class T3Adapter:
             text = err[0] if err else ""
             if BUSY.search(text):
                 emit("refused", t_end, "turn_refused", ref=rid, reason="busy")
-                if "started" in done:  # seen running earlier: that turn is over, the session waits on its work
+                if "started" in done or "queued" in done:
+                    # seen running: that turn is over, the session waits on its work. Seen queued only: the run
+                    # is withdrawn, which releases deadturn's stuck check (C30c); the ref waits in R for W to empty
                     emit("ended", t_end, "turn_ended", run=rid, marker="wait")
                 return evs
         if phase == "stopped" and t_start is None:
